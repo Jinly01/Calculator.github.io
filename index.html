@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RD Recurrence Risk Estimation — Clinical Decision-Support Tool — XGBoost</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+  
+  *, *::before, *::after {
+    box-sizing: border-box; margin: 0; padding: 0;
+    /* 强制保留背景色和渐变，解决浏览器打印时自动清除背景的问题 */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  
+  body {
+    font-family: 'Inter', -apple-system, sans-serif;
+    background: linear-gradient(168deg, #f0f4f8 0%, #e2e8f0 40%, #f0f4f8 100%);
+    min-height: 100vh;
+    padding: 24px 12px 60px;
+    color: #1e293b;
+  }
+  
+  /* --- Capture Wrapper (PDF 导出区域，包含卡片+页脚) --- */
+  #capture-wrapper {
+    max-width: 600px;
+    margin: 0 auto;
+  }
+  
+  .card {
+    max-width: 600px;
+    margin: 0 auto;
+    background: #fff;
+    border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 12px 40px rgba(0,0,0,0.08);
+    overflow: hidden;
+    animation: slideUp 0.5s ease-out;
+  }
+  
+  @keyframes slideUp {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: scale(0.96); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+  }
+  
+  /* --- Header --- */
+  .header {
+    background: linear-gradient(135deg, #1e3a5f 0%, #2d5a87 50%, #1e3a5f 100%);
+    padding: 28px 32px 22px;
+    position: relative;
+    overflow: hidden;
+  }
+  .header::before {
+    content: '';
+    position: absolute;
+    top: -50%; left: -50%;
+    width: 200%; height: 200%;
+    background: radial-gradient(circle at 30% 40%, rgba(255,255,255,0.06) 0%, transparent 60%);
+  }
+  .header h1 {
+    color: #fff; font-size: 20px; font-weight: 600;
+    margin-bottom: 4px; position: relative;
+  }
+  .header p {
+    color: rgba(255,255,255,0.7); font-size: 13px;
+    font-weight: 300; position: relative;
+  }
+  .badge {
+    display: inline-block;
+    background: rgba(255,255,255,0.15);
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 20px;
+    padding: 3px 12px; font-size: 11px;
+    color: rgba(255,255,255,0.85); margin-top: 10px;
+    font-weight: 500; letter-spacing: 0.5px;
+    position: relative;
+  }
+  
+  /* --- Body --- */
+  .body { padding: 24px 28px 28px; }
+  
+  .row {
+    display: flex; align-items: center;
+    padding: 13px 0;
+    border-bottom: 1px solid #f1f5f9;
+    gap: 12px;
+    transition: background 0.15s;
+  }
+  .row:hover {
+    background: #f8fafc;
+    margin: 0 -28px; padding: 13px 28px;
+  }
+  .row:last-of-type { border-bottom: none; }
+  
+  /* --- Section divider --- */
+  .section-divider {
+    margin: 20px 0 16px;
+    padding: 12px 0 8px;
+    border-top: 2px solid #e2e8f0;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748b;
+    letter-spacing: 0.5px;
+  }
+  
+  .label { flex: 1; }
+  .label .name { font-size: 14px; font-weight: 600; color: #1e293b; letter-spacing: 0.3px; }
+  .label .unit { display: block; font-size: 11px; color: #94a3b8; margin-top: 1px; }
+  
+  input[type="number"], input[type="text"] {
+    width: 130px; padding: 9px 12px;
+    border: 1.5px solid #e2e8f0; border-radius: 8px;
+    font-size: 14px; font-family: 'JetBrains Mono', monospace;
+    color: #1e293b; background: #f8fafc;
+    text-align: right; outline: none;
+    transition: all 0.2s;
+  }
+  input:focus {
+    border-color: #2d5a87;
+    box-shadow: 0 0 0 3px rgba(45,90,135,0.1);
+    background: #fff;
+  }
+  input::placeholder { color: #cbd5e1; font-family: 'Inter', sans-serif; font-size: 12px; }
+  
+  /* --- Radio toggle --- */
+  .radio-group { display: flex; border-radius: 8px; overflow: hidden; border: 1.5px solid #e2e8f0; }
+  .radio-opt {
+    padding: 9px 20px; font-size: 13px; font-weight: 500;
+    cursor: pointer; background: #f8fafc; color: #64748b;
+    border: none; outline: none; transition: all 0.2s;
+    font-family: 'Inter', sans-serif;
+  }
+  .radio-opt:first-child { border-right: 1px solid #e2e8f0; }
+  .radio-opt.sel { background: #2d5a87; color: #fff; }
+  .radio-opt:hover:not(.sel) { background: #e2e8f0; }
+  
+  /* --- Buttons --- */
+  .btn-row { display: flex; gap: 10px; margin-top: 22px; }
+  .btn-calc {
+    flex: 1; padding: 13px 24px;
+    background: linear-gradient(135deg, #1e3a5f, #2d5a87);
+    color: #fff; border: none; border-radius: 10px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+    transition: all 0.25s; letter-spacing: 0.4px;
+    font-family: 'Inter', sans-serif;
+  }
+  .btn-calc:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(30,58,95,0.3);
+  }
+  .btn-calc:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-calc.loading {
+    background: linear-gradient(90deg, #1e3a5f 25%, #3b7dd8 50%, #1e3a5f 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.2s infinite;
+  }
+  .btn-reset {
+    padding: 13px 20px; background: #f1f5f9;
+    color: #64748b; border: 1.5px solid #e2e8f0;
+    border-radius: 10px; font-size: 14px; font-weight: 500;
+    cursor: pointer; transition: all 0.2s;
+    font-family: 'Inter', sans-serif;
+  }
+  .btn-reset:hover { background: #e2e8f0; color: #475569; }
+  
+  /* --- Result --- */
+  .result { margin-top: 20px; border-radius: 12px; overflow: hidden; animation: fadeIn 0.4s ease-out; display: none; }
+  .result.show { display: block; }
+  /* 三级风险配色 */
+  .result.risk-high { background: linear-gradient(135deg, #fef2f2, #fee2e2); border: 1.5px solid #fca5a5; }
+  .result.risk-mod  { background: linear-gradient(135deg, #fffbeb, #fef3c7); border: 1.5px solid #fcd34d; }
+  .result.risk-low  { background: linear-gradient(135deg, #f0fdf4, #dcfce7); border: 1.5px solid #86efac; }
+  /* 兼容旧版二分类 */
+  .result.pos { background: linear-gradient(135deg, #fef2f2, #fee2e2); border: 1.5px solid #fca5a5; }
+  .result.neg { background: linear-gradient(135deg, #f0fdf4, #dcfce7); border: 1.5px solid #86efac; }
+  .result-inner { padding: 20px 24px; }
+  .result-tag { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; }
+  .result.risk-high .result-tag { color: #991b1b; }
+  .result.risk-mod  .result-tag { color: #92400e; }
+  .result.risk-low  .result-tag { color: #166534; }
+  .result.pos .result-tag { color: #991b1b; }
+  .result.neg .result-tag { color: #166534; }
+  .result-row { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .result-class { font-size: 22px; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+  .result.risk-high .result-class { color: #dc2626; }
+  .result.risk-mod  .result-class { color: #d97706; }
+  .result.risk-low  .result-class { color: #16a34a; }
+  .result.pos .result-class { color: #dc2626; }
+  .result.neg .result-class { color: #16a34a; }
+  .result-prob { font-size: 13px; font-family: 'JetBrains Mono', monospace; color: #475569; }
+  .prob-bar { height: 6px; background: rgba(0,0,0,0.08); border-radius: 3px; margin-top: 14px; overflow: hidden; }
+  .prob-fill { height: 100%; border-radius: 3px; transition: width 0.8s cubic-bezier(0.22, 1, 0.36, 1); }
+  .result.risk-high .prob-fill { background: #ef4444; }
+  .result.risk-mod  .prob-fill { background: #f59e0b; }
+  .result.risk-low  .prob-fill { background: #22c55e; }
+  .result.pos .prob-fill { background: #ef4444; }
+  .result.neg .prob-fill { background: #22c55e; }
+  .threshold-note { font-size: 11px; color: #64748b; margin-top: 8px; }
+  
+  /* --- Clinical Recommendation Panel --- */
+  .clinical-rec {
+    margin-top: 12px; padding: 12px 16px;
+    border-radius: 8px; font-size: 12px; line-height: 1.7;
+    color: #1e293b;
+  }
+  .result.risk-high .clinical-rec { background: rgba(239,68,68,0.08); }
+  .result.risk-mod  .clinical-rec { background: rgba(245,158,11,0.08); }
+  .result.risk-low  .clinical-rec { background: rgba(34,197,94,0.08); }
+  .clinical-rec .rec-title {
+    font-weight: 600; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.6px; margin-bottom: 4px;
+  }
+  .result.risk-high .rec-title { color: #991b1b; }
+  .result.risk-mod  .rec-title { color: #92400e; }
+  .result.risk-low  .rec-title { color: #166534; }
+  .clinical-rec .rec-item {
+    display: block; margin-top: 6px; padding-left: 10px;
+    border-left: 2px solid rgba(0,0,0,0.08);
+  }
+  .patient-warning {
+    margin-top: 10px; padding: 8px 10px;
+    background: rgba(0,0,0,0.04); border-radius: 6px;
+    font-size: 11.5px; line-height: 1.6; color: #374151;
+  }
+  
+  /* --- Export Figure Panel --- */
+  /* 导出面板：结果出现后才显示，含分辨率选择和导出按钮 */
+  .export-panel {
+    display: none;
+    margin-top: 14px;
+    padding: 14px 18px;
+    background: #f8fafc;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 10px;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .export-panel.show { display: flex; }
+  .export-label {
+    font-size: 12px; font-weight: 600; color: #64748b;
+    text-transform: uppercase; letter-spacing: 0.6px;
+    white-space: nowrap;
+  }
+  .btn-export {
+    margin-left: auto;
+    padding: 8px 18px;
+    background: linear-gradient(135deg, #1e3a5f, #2d5a87);
+    color: #fff; border: none; border-radius: 8px;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: all 0.2s; font-family: 'Inter', sans-serif;
+    display: flex; align-items: center; gap: 6px;
+    white-space: nowrap;
+  }
+  .btn-export:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px rgba(30,58,95,0.3);
+  }
+  .btn-export:disabled {
+    opacity: 0.5; cursor: not-allowed; transform: none;
+  }
+  /* 导出进行中的 toast 提示 */
+  .export-toast {
+    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    background: #1e293b; color: #fff;
+    padding: 10px 22px; border-radius: 20px;
+    font-size: 13px; font-weight: 500;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.25);
+    opacity: 0; transition: opacity 0.3s;
+    pointer-events: none; z-index: 9999; white-space: nowrap;
+  }
+  .export-toast.show { opacity: 1; }
+  
+  /* --- Examples --- */
+  .examples { margin-top: 16px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
+  .examples .title { font-size: 12px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 8px; }
+  .ex-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .ex-btn {
+    padding: 7px 14px; background: #f1f5f9;
+    border: 1px solid #e2e8f0; border-radius: 8px;
+    font-size: 12px; color: #475569; cursor: pointer;
+    transition: all 0.2s; font-family: 'Inter', sans-serif;
+  }
+  .ex-btn:hover { background: #e2e8f0; border-color: #cbd5e1; }
+  
+  /* --- Footer --- */
+  .footer {
+    max-width: 600px; margin: 16px auto 0;
+    padding: 12px 16px;
+    background: rgba(255,255,255,0.6);
+    border-radius: 10px;
+    font-size: 11px; color: #94a3b8;
+    line-height: 1.6; text-align: center;
+  }
+  .footer strong { color: #64748b; }
+
+  /* =============================================
+     @media print — PDF 导出专用样式
+     作用：打印/Save as PDF 时隐藏交互控件、
+           固定布局、保留全部颜色，输出适合
+           论文附图的干净版面。
+     ============================================= */
+  @media print {
+    /* 页面边距与尺寸：A4 横向或竖向均适配 */
+    @page { margin: 0.6cm; }
+
+    /* 隐藏所有不需要出现在论文图中的元素 */
+    .btn-row,
+    .export-panel,
+    .export-toast,
+    .examples { display: none !important; }
+
+    /* 页脚保留（含模型信息与免责声明）*/
+    .footer {
+      max-width: 100% !important;
+      background: transparent !important;
+      padding: 8px 0 !important;
+      font-size: 10px !important;
+    }
+
+    /* 去掉页面背景渐变，改为纯白（节省墨水同时保证卡片背景完整）*/
+    body {
+      background: #fff !important;
+      padding: 0 !important;
+    }
+
+    /* 卡片全宽、去掉阴影（PDF 阴影会显示为灰边）*/
+    #capture-wrapper {
+      max-width: 100% !important;
+    }
+    .card {
+      max-width: 100% !important;
+      box-shadow: none !important;
+      border-radius: 0 !important;
+      /* 避免卡片在分页时被截断 */
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+
+    /* 去掉入场动画，避免 PDF 捕获到中间帧 */
+    .card, .result { animation: none !important; }
+
+    /* 确保结果面板在 PDF 中可见（即便 JS 还未运行）*/
+    .result.show { display: block !important; }
+
+    /* 输入框打印时显示已填入的值 */
+    input { border: 1px solid #ccc !important; background: #fff !important; }
+  }
+</style>
+</head>
+<body>
+
+<div id="capture-wrapper">
+<div class="card">
+  <div class="header">
+    <h1>Retinal Detachment Recurrence Prediction Calculator</h1>
+    <p>A Clinical Decision-Support Tool for Estimating 1-Year Recurrence Risk after PPV with Silicone Oil Tamponade</p>
+    <span class="badge">XGBOOST MODEL &middot; CALIBRATED &middot; <span id="n-pred-features"></span> PREDICTORS &middot; DECISION-SUPPORT</span>
+  </div>
+  <div class="body">
+    <div id="feature-inputs"></div>
+    <div class="btn-row">
+      <button class="btn-calc" id="btn-calc" disabled onclick="calculate()">Estimate Recurrence Risk</button>
+      <button class="btn-reset" onclick="resetForm()">Reset</button>
+    </div>
+    <div class="result" id="result-panel">
+      <div class="result-inner">
+        <div class="result-tag">Risk Stratification</div>
+        <div class="result-row">
+          <span class="result-class" id="result-class"></span>
+          <span class="result-prob" id="result-prob"></span>
+        </div>
+        <div class="prob-bar"><div class="prob-fill" id="prob-fill"></div></div>
+        <div class="threshold-note" id="threshold-note"></div>
+        <div class="clinical-rec" id="clinical-rec">
+          <div id="rec-content"></div>
+          <div class="patient-warning" id="patient-warning"></div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- 导出面板：结果计算完成后显示，供论文配图导出使用 -->
+    <div class="export-panel" id="export-panel">
+      <span class="export-label">&#128247; Export Figure</span>
+      <button class="btn-export" id="btn-export-pdf" onclick="exportPDF()" style="margin-left:auto; background: linear-gradient(135deg,#7c3aed,#6d28d9);">
+        &#8681; PDF (Vector)
+      </button>
+    </div>
+  </div>
+</div>
+
+<div class="footer">
+  <strong>Model:</strong> XGBoost &nbsp;|&nbsp;
+  <strong>Calibration:</strong> Intercept-only (&Delta;b=-1.3491) &nbsp;|&nbsp;
+  <strong>Risk Strata:</strong> Low &lt;5% &middot; Moderate 5%&ndash;15% &middot; High &ge;15%<br>
+  <strong>Data Privacy:</strong> All computations are performed entirely client-side. No patient data are transmitted to or stored on any external server.<br>
+  <em>This tool is a clinical decision-support instrument derived from a retrospective cohort study. It is intended to assist &mdash; not replace &mdash; 
+  the clinical judgment of qualified vitreoretinal specialists. Model outputs represent statistical estimates and must be interpreted 
+  in the context of individual patient characteristics. This calculator has not been prospectively validated and does not constitute medical advice.</em>
+</div>
+</div> <!-- /capture-wrapper -->
+
+<!-- 导出进度 toast 提示 (位于 wrapper 外，不会被截图) -->
+<div class="export-toast" id="export-toast"></div>
+
+<script>
+// =============================================
+// Auto-generated model data
+// =============================================
+const MODEL = {"type": "xgboost", "learning_rate": 0.05, "base_score": 0.5, "trees": [{"feature": 1, "threshold": 0.481893688, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.99760139, "left": {"leaf": -0.0882655233}, "right": {"leaf": -0.0228801481}}, "right": {"feature": 0, "threshold": 0.387472779, "left": {"leaf": -0.0201782137}, "right": {"leaf": 0.0288678091}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": -0.00458162045}, "right": {"leaf": 0.015049696}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0217885356}, "right": {"leaf": 0.0754676461}}}}, {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.747292221, "left": {"leaf": -0.0748329908}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.045951698}, "right": {"leaf": 0.0234365519}}}, "right": {"feature": 0, "threshold": -0.441676319, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0615933351}, "right": {"leaf": 0.00225713337}}, "right": {"feature": 0, "threshold": 0.786403, "left": {"leaf": 0.0339365192}, "right": {"leaf": 0.0694876984}}}}, {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.477427632, "left": {"feature": 0, "threshold": -1.21607029, "left": {"leaf": -0.0102464249}, "right": {"leaf": -0.0693656206}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0647575706}, "right": {"leaf": 0.030200405}}}, "right": {"feature": 0, "threshold": -0.441676319, "left": {"feature": 0, "threshold": -0.72718519, "left": {"leaf": 0.0110361148}, "right": {"leaf": -0.047812406}}, "right": {"feature": 0, "threshold": 0.786403, "left": {"leaf": 0.0320678614}, "right": {"leaf": 0.0627666563}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0725149438}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0401498787}, "right": {"leaf": 0.0102644674}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": 0.0}, "right": {"leaf": 0.0324732177}}, "right": {"leaf": 0.0591026209}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 1.2479105, "left": {"leaf": -0.0737356991}, "right": {"leaf": 0.00210761325}}, "right": {"feature": 0, "threshold": -0.547275484, "left": {"leaf": -0.0228100996}, "right": {"leaf": 0.00401434908}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"feature": 0, "threshold": -0.824962199, "left": {"leaf": 0.0191450771}, "right": {"leaf": -0.0153682707}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0272476431}, "right": {"leaf": 0.0696929544}}}}, {"feature": 2, "threshold": 1.0, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.074230127}, "right": {"feature": 0, "threshold": 0.99760139, "left": {"leaf": -0.0341724902}, "right": {"leaf": 0.0390718691}}}, "right": {"feature": 0, "threshold": -0.441676319, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0567581616}, "right": {"leaf": 0.00534590567}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": 0.015589877}, "right": {"leaf": 0.0555844679}}}}, {"feature": 1, "threshold": 0.481893688, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.99760139, "left": {"leaf": -0.07342235}, "right": {"leaf": 0.0}}, "right": {"feature": 1, "threshold": -0.00281420629, "left": {"leaf": -0.00875683408}, "right": {"leaf": 0.0187610742}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0174492076}, "right": {"leaf": 0.00962467678}}, "right": {"leaf": 0.0614524744}}}, {"feature": 0, "threshold": 0.375739545, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0589675903}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.038382832}, "right": {"leaf": 0.00120576681}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.047970023}, "right": {"leaf": 0.0258572996}}, "right": {"leaf": 0.0458899699}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.99760139, "left": {"leaf": -0.0698877573}, "right": {"leaf": -0.00742635364}}, "right": {"feature": 0, "threshold": -0.453409553, "left": {"leaf": -0.0218366552}, "right": {"leaf": 0.00576742599}}}, "right": {"feature": 0, "threshold": -0.887539506, "left": {"leaf": -0.0110552525}, "right": {"feature": 0, "threshold": 0.786403, "left": {"leaf": 0.0313313343}, "right": {"leaf": 0.0638757795}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0577011183}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.031536635}, "right": {"leaf": 0.0134307789}}}, "right": {"feature": 0, "threshold": -0.441676319, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": -0.0112940595}, "right": {"leaf": 0.0133025413}}, "right": {"leaf": 0.0517421663}}}, {"feature": 1, "threshold": 0.481893688, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0566658489}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0305261258}, "right": {"leaf": 0.000393604161}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.00924685597}, "right": {"leaf": 0.035797663}}, "right": {"leaf": 0.0475099608}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 1.2479105, "left": {"leaf": -0.062345624}, "right": {"leaf": 0.00370597141}}, "right": {"feature": 0, "threshold": 0.387472779, "left": {"leaf": -0.00758895883}, "right": {"leaf": 0.0203732178}}}, "right": {"feature": 0, "threshold": -0.903183818, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0127690528}, "right": {"leaf": -0.0195290819}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0190116372}, "right": {"leaf": 0.0583666973}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0547885895}, "right": {"feature": 0, "threshold": 1.2479105, "left": {"leaf": -0.0232003909}, "right": {"leaf": 0.0277209412}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"feature": 0, "threshold": -0.824962199, "left": {"leaf": 0.00779035687}, "right": {"leaf": -0.0152672697}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0165082868}, "right": {"leaf": 0.0552062877}}}}, {"feature": 1, "threshold": -0.00281420629, "left": {"feature": 4, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.829424918, "left": {"leaf": -0.0241910592}, "right": {"leaf": -0.0668185726}}, "right": {"feature": 0, "threshold": 0.872446775, "left": {"leaf": -0.0281086452}, "right": {"leaf": 0.0398762003}}}, "right": {"feature": 0, "threshold": -0.465142787, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0441222452}, "right": {"leaf": -0.0175947566}}, "right": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.00119526673}, "right": {"leaf": 0.0424328446}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0605485439}, "right": {"leaf": -0.00472827954}}, "right": {"feature": 1, "threshold": -0.00281420629, "left": {"leaf": -0.0149270473}, "right": {"leaf": 0.0102122361}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": 0.0}, "right": {"leaf": 0.0266394969}}, "right": {"leaf": 0.0434038974}}}, {"feature": 1, "threshold": -0.00281420629, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0577764809}, "right": {"leaf": 0.0}}, "right": {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.0303746462}, "right": {"leaf": 0.000366411667}}}, "right": {"feature": 1, "threshold": 1.90870845, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0257028621}, "right": {"leaf": 0.0261727218}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": 0.0150609082}, "right": {"leaf": 0.0451018773}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0504066423}, "right": {"leaf": -0.0083017787}}, "right": {"feature": 0, "threshold": -1.27473652, "left": {"leaf": 0.0193949994}, "right": {"leaf": -0.0181466602}}}, "right": {"feature": 0, "threshold": 0.786403, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.00849941745}, "right": {"leaf": 0.0231349971}}, "right": {"leaf": 0.0536198504}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0462440588}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0183072127}, "right": {"leaf": -0.000395184354}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": -0.0207781903}, "right": {"leaf": 0.0171066187}}, "right": {"leaf": 0.0376133583}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0504471734}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0245490428}, "right": {"leaf": 0.00569321541}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0449731126}, "right": {"leaf": 0.0167606398}}, "right": {"leaf": 0.0399569832}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 0, "threshold": 0.821602762, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0583912209}, "right": {"leaf": -0.0196262952}}, "right": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0161880758}, "right": {"leaf": 0.0357969552}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": -0.0326599702}, "right": {"leaf": 0.00987807196}}, "right": {"feature": 0, "threshold": 0.739470065, "left": {"leaf": 0.0207375176}, "right": {"leaf": 0.0507470965}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 0, "threshold": -0.429943055, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0163464453}, "right": {"leaf": -0.0486954562}}, "right": {"feature": 0, "threshold": 1.41217589, "left": {"leaf": 0.00160863309}, "right": {"leaf": -0.0524352789}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"feature": 0, "threshold": -1.21607029, "left": {"leaf": 0.00734448154}, "right": {"leaf": -0.033316303}}, "right": {"leaf": 0.0430884957}}}, {"feature": 0, "threshold": 0.414850354, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.965761125, "left": {"leaf": -0.00579396216}, "right": {"leaf": -0.0505474582}}, "right": {"feature": 0, "threshold": -0.269588768, "left": {"leaf": 0.00635683304}, "right": {"leaf": -0.0306050908}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0368238501}, "right": {"leaf": 0.0167983323}}, "right": {"leaf": 0.0420385003}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0535489284}, "right": {"leaf": -0.00292838784}}, "right": {"feature": 1, "threshold": -0.0729786828, "left": {"leaf": -0.0202749446}, "right": {"leaf": 0.00657744566}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.00301233819}, "right": {"leaf": 0.0278359149}}, "right": {"leaf": 0.0489641875}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0469224304}, "right": {"leaf": 0.0}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0193825569}, "right": {"leaf": 0.00785195362}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": 0.0105320876}, "right": {"leaf": 0.0294502173}}, "right": {"leaf": 0.0458543263}}}, {"feature": 1, "threshold": 0.422443092, "left": {"feature": 0, "threshold": 0.418761432, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0448659621}, "right": {"leaf": -0.0160821881}}, "right": {"feature": 0, "threshold": 1.46693099, "left": {"leaf": 0.0118955355}, "right": {"leaf": -0.0257145744}}}, "right": {"feature": 0, "threshold": 0.821602762, "left": {"feature": 0, "threshold": 0.0120090432, "left": {"leaf": 0.0155564165}, "right": {"leaf": -0.0134190917}}, "right": {"feature": 1, "threshold": 1.41328669, "left": {"leaf": 0.0101162903}, "right": {"leaf": 0.047563415}}}}, {"feature": 0, "threshold": 0.821602762, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.0546850935}, "right": {"leaf": 0.0}}, "right": {"feature": 0, "threshold": -0.930561364, "left": {"leaf": -0.0238177069}, "right": {"leaf": 0.0121696573}}}, "right": {"feature": 1, "threshold": 0.481893688, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0152605325}, "right": {"leaf": 0.0382541381}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0115788467}, "right": {"leaf": 0.0513792336}}}}, {"feature": 0, "threshold": -0.574653029, "left": {"feature": 0, "threshold": -1.34904706, "left": {"leaf": 0.0129242614}, "right": {"feature": 0, "threshold": -0.883628428, "left": {"leaf": -0.0650057718}, "right": {"leaf": -0.0253692064}}}, "right": {"feature": 1, "threshold": 0.481893688, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0295148399}, "right": {"leaf": 0.00659675896}}, "right": {"feature": 0, "threshold": 0.892002165, "left": {"leaf": 0.0182046369}, "right": {"leaf": 0.0455275327}}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.477427632, "left": {"leaf": -0.0412051901}, "right": {"leaf": -0.000212538158}}, "right": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0345453881}, "right": {"leaf": 0.0}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.027289981}, "right": {"leaf": 0.0273953062}}, "right": {"leaf": 0.0401258282}}}, {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 2.38212395, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": -0.049755048}, "right": {"leaf": 0.00715232594}}, "right": {"leaf": 0.0449451432}}, "right": {"feature": 0, "threshold": -0.441676319, "left": {"feature": 0, "threshold": -0.821051121, "left": {"leaf": 0.010243753}, "right": {"leaf": -0.0301177707}}, "right": {"feature": 1, "threshold": -0.00281420629, "left": {"leaf": 0.00195337227}, "right": {"leaf": 0.0382381827}}}}, {"feature": 0, "threshold": 0.739470065, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.965761125, "left": {"leaf": -0.000404211663}, "right": {"leaf": -0.0351420976}}, "right": {"feature": 0, "threshold": -0.441676319, "left": {"leaf": -0.00926837046}, "right": {"leaf": 0.0174390282}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0233815275}, "right": {"leaf": 0.0273425728}}, "right": {"leaf": 0.0329201408}}}, {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 2.38212395, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0401090793}, "right": {"leaf": 0.00133798516}}, "right": {"leaf": 0.0330520794}}, "right": {"feature": 0, "threshold": 0.786403, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0207759123}, "right": {"leaf": 0.0141423419}}, "right": {"leaf": 0.0397697203}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.0501012094}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.00226619327}, "right": {"leaf": 0.0238721184}}}, "right": {"feature": 1, "threshold": 1.90870845, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0129242735}, "right": {"leaf": 0.0134625584}}, "right": {"leaf": 0.0323382467}}}, {"feature": 0, "threshold": -0.441676319, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0294112414}, "right": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0571671724}, "right": {"leaf": -0.0203160103}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 2.38212395, "left": {"leaf": -0.0230459291}, "right": {"leaf": 0.0415370874}}, "right": {"feature": 0, "threshold": 1.47475314, "left": {"leaf": 0.0248959679}, "right": {"leaf": 0.0}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0399825573}, "right": {"leaf": -0.00180341664}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0121856071}, "right": {"leaf": 0.00985482614}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0136005161}, "right": {"leaf": 0.0153098525}}, "right": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": 0.0120315915}, "right": {"leaf": 0.0341553204}}}}, {"feature": 1, "threshold": 1.90870845, "left": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.047411304}, "right": {"leaf": -0.0167910215}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0145500125}, "right": {"leaf": 0.0106704729}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0}, "right": {"leaf": 0.00951909367}}, "right": {"leaf": 0.0324200653}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 1, "threshold": 0.422443092, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0487882532}, "right": {"leaf": -0.00812130794}}, "right": {"feature": 0, "threshold": -0.132700935, "left": {"leaf": 0.016127957}, "right": {"leaf": -0.0143334782}}}, "right": {"feature": 1, "threshold": 1.41328669, "left": {"feature": 0, "threshold": 1.28702128, "left": {"leaf": 0.0288583916}, "right": {"leaf": -0.013041921}}, "right": {"leaf": 0.0455191098}}}, {"feature": 0, "threshold": 0.414850354, "left": {"feature": 1, "threshold": 0.422443092, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0458900891}, "right": {"leaf": -0.0133162234}}, "right": {"feature": 0, "threshold": -0.132700935, "left": {"leaf": 0.0138233323}, "right": {"leaf": -0.0171019938}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.00835219398}, "right": {"leaf": 0.0264891367}}, "right": {"leaf": 0.0438745581}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0436964519}, "right": {"leaf": -0.00630308688}}, "right": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.00902706478}, "right": {"leaf": 0.00757354498}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": 0.0}, "right": {"leaf": 0.0161150601}}, "right": {"leaf": 0.0405517593}}}, {"feature": 0, "threshold": 0.414850354, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.02474178}, "right": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0544841364}, "right": {"leaf": -0.0127010299}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 2.38212395, "left": {"leaf": -0.0245750751}, "right": {"leaf": 0.0428974554}}, "right": {"leaf": 0.0291689076}}}, {"feature": 0, "threshold": 0.739470065, "left": {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.453409553, "left": {"leaf": -0.0443193689}, "right": {"leaf": -0.0101717291}}, "right": {"feature": 0, "threshold": -0.997049749, "left": {"leaf": -0.0277771633}, "right": {"leaf": 0.0}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.00363209168}, "right": {"leaf": 0.0213229619}}, "right": {"leaf": 0.0426392332}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.0941417366, "left": {"leaf": -0.0440953746}, "right": {"leaf": -0.0156141361}}, "right": {"feature": 0, "threshold": 0.99760139, "left": {"leaf": -0.0168821365}, "right": {"leaf": 0.0191714521}}}, "right": {"feature": 0, "threshold": -0.911005974, "left": {"leaf": -0.0192266628}, "right": {"feature": 0, "threshold": 0.786403, "left": {"leaf": 0.0147916526}, "right": {"leaf": 0.0391813628}}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.453409553, "left": {"leaf": -0.0448721424}, "right": {"leaf": -0.00629718835}}, "right": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0350329131}, "right": {"leaf": -0.0017521946}}}, "right": {"feature": 2, "threshold": 1.0, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0332302041}, "right": {"leaf": 0.020972617}}, "right": {"leaf": 0.0360903777}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 1.2479105, "left": {"leaf": -0.0508783534}, "right": {"leaf": 0.00302730198}}, "right": {"feature": 0, "threshold": 1.00542355, "left": {"leaf": 0.00568797113}, "right": {"leaf": -0.0339994989}}}, "right": {"feature": 0, "threshold": -0.602030635, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": -0.0180608854}, "right": {"leaf": 0.00867906492}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": 0.00747144315}, "right": {"leaf": 0.0303896647}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.958490551, "left": {"leaf": -0.0473156609}, "right": {"leaf": -0.0031936646}}, "right": {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.0425587818}, "right": {"leaf": 0.00927749742}}}, "right": {"feature": 0, "threshold": 0.739470065, "left": {"feature": 0, "threshold": -0.269588768, "left": {"leaf": 0.00969199091}, "right": {"leaf": -0.00951282959}}, "right": {"leaf": 0.0337969884}}}, {"feature": 0, "threshold": -0.441676319, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0239138454}, "right": {"feature": 0, "threshold": -0.832784355, "left": {"leaf": -0.0493881665}, "right": {"leaf": -0.00843677204}}}, "right": {"feature": 1, "threshold": 0.481893688, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0152548254}, "right": {"leaf": 0.00625733426}}, "right": {"feature": 0, "threshold": 0.892002165, "left": {"leaf": 0.0143462596}, "right": {"leaf": 0.035828568}}}}, {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 2.38212395, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0339276865}, "right": {"leaf": 0.0103126718}}, "right": {"leaf": 0.0370553881}}, "right": {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.022690488}, "right": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0139006795}, "right": {"leaf": 0.0217728447}}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 0, "threshold": -1.34904706, "left": {"leaf": 0.0177218225}, "right": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0511824153}, "right": {"leaf": -0.00562104164}}}, "right": {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.0179635659}, "right": {"feature": 1, "threshold": 1.41328669, "left": {"leaf": 0.0096705379}, "right": {"leaf": 0.0365498438}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.516538441, "left": {"leaf": -0.039455954}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0284120385}, "right": {"leaf": 0.022228403}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0141588366}, "right": {"leaf": 0.0144140078}}, "right": {"feature": 0, "threshold": 0.559560359, "left": {"leaf": 0.0041159722}, "right": {"leaf": 0.0465252027}}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0299238414}, "right": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": -0.0249714088}, "right": {"leaf": 0.00846903678}}}, "right": {"feature": 0, "threshold": 1.28702128, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.00815625302}, "right": {"leaf": 0.0429428443}}, "right": {"feature": 1, "threshold": 1.41328669, "left": {"leaf": -0.0136944372}, "right": {"leaf": 0.0333928689}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.453409553, "left": {"leaf": -0.0419799313}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0230271202}, "right": {"leaf": 0.00713189831}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.805406809, "left": {"leaf": 0.0240881536}, "right": {"leaf": -0.0102161532}}, "right": {"feature": 0, "threshold": 0.559560359, "left": {"leaf": 0.0}, "right": {"leaf": 0.0365967229}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.453409553, "left": {"leaf": -0.0388765223}, "right": {"feature": 0, "threshold": -0.3634547, "left": {"leaf": 0.029404154}, "right": {"leaf": -0.0142012779}}}, "right": {"feature": 0, "threshold": 0.414850354, "left": {"feature": 0, "threshold": -0.273499846, "left": {"leaf": 0.010489746}, "right": {"leaf": -0.0389643423}}, "right": {"feature": 0, "threshold": 1.46693099, "left": {"leaf": 0.0287437048}, "right": {"leaf": 0.00349302776}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0391566493}, "right": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.0141517492}, "right": {"leaf": 0.0182407442}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.00404841499}, "right": {"leaf": 0.00788372569}}, "right": {"leaf": 0.0295162089}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 1, "threshold": 0.422443092, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0422354713}, "right": {"leaf": -0.0150800049}}, "right": {"feature": 0, "threshold": -0.132700935, "left": {"leaf": 0.00716378679}, "right": {"leaf": -0.0189084392}}}, "right": {"feature": 1, "threshold": 1.41328669, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.00240156217}, "right": {"leaf": 0.0293700583}}, "right": {"leaf": 0.0404631309}}}, {"feature": 0, "threshold": 2.38212395, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.965761125, "left": {"leaf": 0.00267803832}, "right": {"leaf": -0.0321254134}}, "right": {"feature": 0, "threshold": 0.414850354, "left": {"leaf": -0.00707502756}, "right": {"leaf": 0.0194580946}}}, "right": {"leaf": 0.0338150524}}, {"feature": 1, "threshold": 1.90870845, "left": {"feature": 0, "threshold": 1.2479105, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.032258004}, "right": {"leaf": 0.0}}, "right": {"feature": 0, "threshold": 1.46693099, "left": {"leaf": 0.0331302546}, "right": {"leaf": -0.00626772223}}}, "right": {"feature": 0, "threshold": -0.930561364, "left": {"leaf": 0.0}, "right": {"leaf": 0.0253014993}}}, {"feature": 1, "threshold": 1.90870845, "left": {"feature": 0, "threshold": 0.821602762, "left": {"feature": 0, "threshold": 0.109786056, "left": {"leaf": -0.00667294953}, "right": {"leaf": -0.0433286317}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0144336913}, "right": {"leaf": 0.0204563569}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"leaf": 0.0}, "right": {"leaf": 0.0260370225}}}, {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 2.22959185, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0425472781}, "right": {"leaf": 0.011945839}}, "right": {"leaf": 0.0328103453}}, "right": {"feature": 1, "threshold": -0.00281420629, "left": {"feature": 0, "threshold": 0.829424918, "left": {"leaf": -1.58553794e-05}, "right": {"leaf": -0.0359775163}}, "right": {"feature": 0, "threshold": -0.903183818, "left": {"leaf": -0.012469383}, "right": {"leaf": 0.0248482432}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0382703468}, "right": {"feature": 0, "threshold": 0.0260447357, "left": {"leaf": -0.0288806409}, "right": {"leaf": 0.0214468725}}}, "right": {"feature": 0, "threshold": -0.997049749, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0370625407}, "right": {"leaf": -0.0464642532}}, "right": {"feature": 0, "threshold": -0.805406809, "left": {"leaf": 0.040862374}, "right": {"leaf": 0.00992522575}}}}, {"feature": 0, "threshold": -0.989227593, "left": {"feature": 0, "threshold": -1.28255868, "left": {"leaf": 0.00241843588}, "right": {"leaf": -0.0483149178}}, "right": {"feature": 0, "threshold": -0.805406809, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0}, "right": {"leaf": 0.0445567332}}, "right": {"feature": 0, "threshold": -0.574653029, "left": {"leaf": -0.0535556264}, "right": {"leaf": 0.00710104359}}}}, {"feature": 1, "threshold": 1.90870845, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0320572704}, "right": {"leaf": 0.00388015667}}, "right": {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.00661917357}, "right": {"leaf": 0.00563329831}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": 0.0}, "right": {"leaf": 0.0239241477}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 1, "threshold": -0.0729786828, "left": {"leaf": -0.0434923805}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0110946279}, "right": {"leaf": 0.0119992457}}}, "right": {"feature": 1, "threshold": 1.90870845, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.0006458672}, "right": {"leaf": 0.00685215881}}, "right": {"leaf": 0.0194614995}}}, {"feature": 1, "threshold": 0.481893688, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.99760139, "left": {"leaf": -0.0437989533}, "right": {"leaf": 0.00458097318}}, "right": {"feature": 0, "threshold": 0.0472087674, "left": {"leaf": -0.00445919111}, "right": {"leaf": 0.0128169004}}}, "right": {"feature": 0, "threshold": -0.441676319, "left": {"feature": 0, "threshold": -0.824962199, "left": {"leaf": 0.00317028724}, "right": {"leaf": -0.0211275462}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.00718508614}, "right": {"leaf": 0.0288954768}}}}, {"feature": 1, "threshold": 1.90870845, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.038165316}, "right": {"leaf": -0.00747661153}}, "right": {"feature": 4, "threshold": 1.0, "left": {"leaf": 0.00720722321}, "right": {"leaf": -0.00717958063}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": 0.000820071611}, "right": {"leaf": 0.0237980168}}}, {"feature": 1, "threshold": 0.422443092, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0317211486}, "right": {"feature": 1, "threshold": -0.0729786828, "left": {"leaf": -0.00430297619}, "right": {"leaf": 0.00796568487}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 1, "threshold": 1.41328669, "left": {"leaf": 0.00927396398}, "right": {"leaf": 0.0}}, "right": {"leaf": 0.0261477735}}}, {"feature": 0, "threshold": -0.574653029, "left": {"feature": 0, "threshold": -0.821051121, "left": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0145412581}, "right": {"leaf": 0.0294137653}}, "right": {"leaf": -0.0456292108}}, "right": {"feature": 0, "threshold": -0.308699578, "left": {"feature": 0, "threshold": -0.441676319, "left": {"leaf": 0.00368593889}, "right": {"leaf": 0.0389722846}}, "right": {"feature": 0, "threshold": 0.418761432, "left": {"leaf": -0.0218555573}, "right": {"leaf": 0.0135699976}}}}, {"feature": 0, "threshold": -0.989227593, "left": {"feature": 0, "threshold": -1.27473652, "left": {"leaf": 0.00677162642}, "right": {"leaf": -0.0469072424}}, "right": {"feature": 0, "threshold": -0.805406809, "left": {"leaf": 0.0305085089}, "right": {"feature": 0, "threshold": -0.574653029, "left": {"leaf": -0.0416235141}, "right": {"leaf": 0.00587142073}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0358184837}, "right": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.0111472113}, "right": {"leaf": 0.00581454299}}}, "right": {"feature": 1, "threshold": 1.90870845, "left": {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.0105132526}, "right": {"leaf": 0.00426119473}}, "right": {"leaf": 0.0251634698}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0342034511}, "right": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0464370139}, "right": {"leaf": -0.00475536939}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0124827577}, "right": {"leaf": 0.0132867759}}, "right": {"leaf": 0.0307374783}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0350164659}, "right": {"feature": 0, "threshold": -0.856250882, "left": {"leaf": -0.0384654626}, "right": {"leaf": -0.00659590075}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0174641125}, "right": {"leaf": 0.0125041278}}, "right": {"feature": 1, "threshold": -0.568400443, "left": {"leaf": 0.00172973389}, "right": {"leaf": 0.0314658694}}}}, {"feature": 0, "threshold": -0.574653029, "left": {"feature": 0, "threshold": -0.805406809, "left": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0175027754}, "right": {"leaf": 0.0198535379}}, "right": {"leaf": -0.0369081087}}, "right": {"feature": 1, "threshold": 0.481893688, "left": {"feature": 0, "threshold": 1.46693099, "left": {"leaf": 0.0106650554}, "right": {"leaf": -0.0235934183}}, "right": {"leaf": 0.0272325408}}}, {"feature": 1, "threshold": 1.90870845, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 4, "threshold": 1.0, "left": {"leaf": -0.02630255}, "right": {"leaf": 0.00144930137}}, "right": {"feature": 1, "threshold": 1.41328669, "left": {"leaf": -0.000771979103}, "right": {"leaf": -0.0112013659}}}, "right": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0120943803}, "right": {"leaf": 0.0209914055}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 1, "threshold": -0.0729786828, "left": {"leaf": -0.0301837828}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0151210893}, "right": {"leaf": 0.000581648084}}}, "right": {"feature": 1, "threshold": 1.90870845, "left": {"feature": 1, "threshold": -0.0729786828, "left": {"leaf": 0.0103177717}, "right": {"leaf": -0.0124080256}}, "right": {"leaf": 0.0172666665}}}, {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0304854196}, "right": {"feature": 0, "threshold": -0.993138671, "left": {"leaf": -0.0428643711}, "right": {"feature": 0, "threshold": -0.805406809, "left": {"leaf": 0.0260394365}, "right": {"leaf": 0.0}}}}, {"feature": 0, "threshold": 0.739470065, "left": {"feature": 1, "threshold": -0.0729786828, "left": {"feature": 0, "threshold": -0.965761125, "left": {"leaf": -0.000897974649}, "right": {"leaf": -0.032310985}}, "right": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0273555499}, "right": {"leaf": -0.00522537716}}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 0, "threshold": 1.00542355, "left": {"leaf": 0.0185841955}, "right": {"leaf": -0.00326524489}}, "right": {"feature": 0, "threshold": 1.28702128, "left": {"leaf": 0.0374141932}, "right": {"leaf": 0.00148165587}}}}, {"feature": 0, "threshold": -0.574653029, "left": {"feature": 0, "threshold": -0.805406809, "left": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0147938058}, "right": {"leaf": 0.0284830928}}, "right": {"leaf": -0.0545562916}}, "right": {"feature": 0, "threshold": -0.308699578, "left": {"feature": 1, "threshold": -0.0729786828, "left": {"leaf": 0.00172493968}, "right": {"leaf": 0.0386364125}}, "right": {"feature": 0, "threshold": 2.38212395, "left": {"leaf": 0.0}, "right": {"leaf": 0.0375615507}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.109786056, "left": {"feature": 0, "threshold": -0.453409553, "left": {"leaf": -0.0355028175}, "right": {"leaf": 0.010272976}}, "right": {"leaf": -0.0492241047}}, "right": {"feature": 0, "threshold": 0.375739545, "left": {"feature": 0, "threshold": -0.132700935, "left": {"leaf": 0.0}, "right": {"leaf": -0.0512992218}}, "right": {"feature": 4, "threshold": 1.0, "left": {"leaf": 0.00351477764}, "right": {"leaf": 0.0337457322}}}}, {"feature": 0, "threshold": 2.38212395, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0288146473}, "right": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0442732386}, "right": {"leaf": 0.00210014312}}}, "right": {"leaf": 0.0328223854}}, {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.0335653014}, "right": {"feature": 0, "threshold": 2.38212395, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0143925343}, "right": {"leaf": 0.00522196246}}, "right": {"leaf": 0.0372393765}}}, {"feature": 0, "threshold": 0.414850354, "left": {"feature": 0, "threshold": -0.308699578, "left": {"feature": 0, "threshold": -0.441676319, "left": {"leaf": -0.00648634834}, "right": {"leaf": 0.0374262929}}, "right": {"leaf": -0.0287008863}}, "right": {"feature": 4, "threshold": 1.0, "left": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.00108426996}, "right": {"leaf": 0.0154749919}}, "right": {"leaf": 0.0274617113}}}, {"feature": 0, "threshold": -0.574653029, "left": {"feature": 0, "threshold": -0.72718519, "left": {"feature": 3, "threshold": 1.0, "left": {"leaf": -0.0255364832}, "right": {"leaf": 0.0133343907}}, "right": {"leaf": -0.0449614897}}, "right": {"feature": 0, "threshold": -0.308699578, "left": {"feature": 1, "threshold": -0.0729786828, "left": {"leaf": 0.0}, "right": {"leaf": 0.0369431116}}, "right": {"feature": 0, "threshold": 0.418761432, "left": {"leaf": -0.0184047073}, "right": {"leaf": 0.0124511626}}}}, {"feature": 0, "threshold": -0.574653029, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.029956121}, "right": {"leaf": -0.0334880948}}, "right": {"feature": 0, "threshold": -0.406476587, "left": {"leaf": 0.0363202095}, "right": {"feature": 0, "threshold": 0.414850354, "left": {"leaf": -0.0266901311}, "right": {"leaf": 0.0166515224}}}}, {"feature": 4, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": -0.965761125, "left": {"leaf": 0.00668339664}, "right": {"leaf": -0.0227571111}}, "right": {"feature": 0, "threshold": -0.805406809, "left": {"leaf": 0.0153278429}, "right": {"leaf": 0.0}}}, "right": {"feature": 0, "threshold": 0.356184125, "left": {"leaf": -0.00513758184}, "right": {"leaf": 0.0307882559}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.0393641628}, "right": {"feature": 0, "threshold": 1.43173134, "left": {"leaf": -0.00971556641}, "right": {"leaf": 0.0165605452}}}, "right": {"feature": 0, "threshold": 0.821602762, "left": {"feature": 0, "threshold": -0.132700935, "left": {"leaf": 0.00810604822}, "right": {"leaf": -0.0166531336}}, "right": {"leaf": 0.0266327094}}}, {"feature": 0, "threshold": 2.38212395, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0281789061}, "right": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.044246491}, "right": {"leaf": 0.0}}}, "right": {"leaf": 0.0330577753}}, {"feature": 0, "threshold": -0.989227593, "left": {"feature": 0, "threshold": -1.24735892, "left": {"leaf": 0.00518683298}, "right": {"leaf": -0.0391967669}}, "right": {"feature": 0, "threshold": -0.805406809, "left": {"leaf": 0.0276740529}, "right": {"feature": 0, "threshold": -0.441676319, "left": {"leaf": -0.0290258806}, "right": {"leaf": 0.0106394654}}}}, {"feature": 0, "threshold": -0.574653029, "left": {"feature": 0, "threshold": -0.821051121, "left": {"feature": 0, "threshold": -0.887539506, "left": {"leaf": -0.015981799}, "right": {"leaf": 0.0273850709}}, "right": {"leaf": -0.0376057513}}, "right": {"feature": 0, "threshold": -0.406476587, "left": {"leaf": 0.0374163501}, "right": {"feature": 0, "threshold": 0.786403, "left": {"leaf": -0.0160728563}, "right": {"leaf": 0.012232325}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.0941417366, "left": {"leaf": -0.033555638}, "right": {"leaf": -0.00497809332}}, "right": {"feature": 0, "threshold": -0.805406809, "left": {"leaf": 0.0196989663}, "right": {"leaf": -0.005044227}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"feature": 0, "threshold": -0.824962199, "left": {"leaf": 0.00237503904}, "right": {"leaf": -0.0133323418}}, "right": {"leaf": 0.0225241277}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0336888544}, "right": {"feature": 0, "threshold": 0.786403, "left": {"leaf": -0.0117213307}, "right": {"leaf": 0.0187506434}}}, "right": {"feature": 0, "threshold": -0.805406809, "left": {"feature": 0, "threshold": -0.997049749, "left": {"leaf": 0.0}, "right": {"leaf": 0.0368659161}}, "right": {"feature": 0, "threshold": -0.574653029, "left": {"leaf": -0.0306052174}, "right": {"leaf": 0.00689538941}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.821602762, "left": {"leaf": -0.0272065978}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0139618143}, "right": {"leaf": 0.0186939333}}}, "right": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.03051663}, "right": {"feature": 0, "threshold": -0.997049749, "left": {"leaf": -0.0376484133}, "right": {"leaf": 0.00645696465}}}}, {"feature": 0, "threshold": -0.574653029, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0247523095}, "right": {"feature": 0, "threshold": -0.72718519, "left": {"leaf": -0.00681452546}, "right": {"leaf": -0.0418105684}}}, "right": {"feature": 0, "threshold": -0.308699578, "left": {"feature": 0, "threshold": -0.441676319, "left": {"leaf": 0.0}, "right": {"leaf": 0.0351319276}}, "right": {"feature": 0, "threshold": 0.414850354, "left": {"leaf": -0.015087436}, "right": {"leaf": 0.00986219104}}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0416527577}, "right": {"feature": 0, "threshold": 0.0260447357, "left": {"leaf": -0.0147893205}, "right": {"leaf": 0.0156378746}}}, "right": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0264693554}, "right": {"feature": 0, "threshold": -0.997049749, "left": {"leaf": -0.037515182}, "right": {"leaf": 0.00781987794}}}}, {"feature": 1, "threshold": 0.917864859, "left": {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.0329391435}, "right": {"feature": 0, "threshold": 0.802047312, "left": {"leaf": -0.0128272967}, "right": {"leaf": 0.0}}}, "right": {"feature": 0, "threshold": -0.586386263, "left": {"feature": 0, "threshold": -0.965761125, "left": {"leaf": 0.0}, "right": {"leaf": -0.0209362861}}, "right": {"feature": 4, "threshold": 1.0, "left": {"leaf": 0.0100698676}, "right": {"leaf": 0.0329312347}}}}, {"feature": 4, "threshold": 1.0, "left": {"feature": 1, "threshold": 0.422443092, "left": {"feature": 0, "threshold": 1.00542355, "left": {"leaf": -0.0145739345}, "right": {"leaf": -0.0580636263}}, "right": {"feature": 0, "threshold": 1.05626762, "left": {"leaf": -0.00663812319}, "right": {"leaf": 0.0204045177}}}, "right": {"feature": 0, "threshold": 0.907646477, "left": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.0196631756}, "right": {"leaf": 0.0222406313}}, "right": {"leaf": 0.0329621471}}}, {"feature": 3, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.821602762, "left": {"leaf": -0.0326275826}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0102911694}, "right": {"leaf": 0.0135988211}}}, "right": {"feature": 0, "threshold": 1.2479105, "left": {"feature": 0, "threshold": -0.805406809, "left": {"leaf": 0.0123842619}, "right": {"leaf": -0.00312521425}}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": 0.0294091981}, "right": {"leaf": 0.00110408803}}}}, {"feature": 1, "threshold": -0.568400443, "left": {"leaf": -0.0348475277}, "right": {"feature": 0, "threshold": 2.38212395, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0146967443}, "right": {"leaf": 0.00287604192}}, "right": {"leaf": 0.0336339064}}}, {"feature": 2, "threshold": 1.0, "left": {"feature": 0, "threshold": 0.99760139, "left": {"feature": 1, "threshold": 1.90870845, "left": {"leaf": -0.0472888313}, "right": {"leaf": 0.0}}, "right": {"feature": 0, "threshold": 1.46693099, "left": {"leaf": 0.0171482544}, "right": {"leaf": -0.01868519}}}, "right": {"feature": 0, "threshold": 0.414850354, "left": {"feature": 0, "threshold": -0.308699578, "left": {"leaf": 0.00831757486}, "right": {"leaf": -0.0394579433}}, "right": {"feature": 0, "threshold": 1.43173134, "left": {"leaf": 0.0272521954}, "right": {"leaf": -0.00768981827}}}}, {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0276235547}, "right": {"feature": 0, "threshold": -0.930561364, "left": {"leaf": -0.0468654595}, "right": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0105020087}, "right": {"leaf": 0.00875971373}}}}, {"feature": 0, "threshold": -0.441676319, "left": {"feature": 0, "threshold": -0.72718519, "left": {"feature": 2, "threshold": 1.0, "left": {"leaf": -0.0145547679}, "right": {"leaf": 0.0120290443}}, "right": {"feature": 1, "threshold": 0.481893688, "left": {"leaf": -0.0404552557}, "right": {"leaf": 0.0}}}, "right": {"feature": 0, "threshold": -0.406476587, "left": {"leaf": 0.0437050648}, "right": {"feature": 0, "threshold": 2.38212395, "left": {"leaf": 0.000405414467}, "right": {"leaf": 0.0287752654}}}}, {"feature": 0, "threshold": 0.786403, "left": {"feature": 0, "threshold": -1.30602515, "left": {"leaf": 0.0193620753}, "right": {"feature": 0, "threshold": -0.883628428, "left": {"leaf": -0.0515303686}, "right": {"leaf": -0.00932789501}}}, "right": {"feature": 0, "threshold": 2.38212395, "left": {"feature": 0, "threshold": 1.47475314, "left": {"leaf": 0.015452466}, "right": {"leaf": -0.0169876441}}, "right": {"leaf": 0.0280687753}}}, {"feature": 0, "threshold": 0.414850354, "left": {"feature": 0, "threshold": -0.328254968, "left": {"feature": 0, "threshold": -0.989227593, "left": {"leaf": -0.0219854191}, "right": {"leaf": 0.0077412473}}, "right": {"leaf": -0.0455530807}}, "right": {"feature": 0, "threshold": 2.38212395, "left": {"feature": 0, "threshold": 1.47475314, "left": {"leaf": 0.00998375844}, "right": {"leaf": -0.0175975543}}, "right": {"leaf": 0.0278591812}}}]};
+const PREPROC = {"log_features": ["Symptom_Duration"], "scalers": {"Symptom_Duration": {"type": "standard", "mean": 2.6162968113968033, "std": 0.9790765461102401}, "AL": {"type": "standard", "mean": 25.849294820909595, "std": 2.5568381127991966}, "RD_Extent": {"type": "standard", "mean": 2.0736530854105952, "std": 1.0092410714791422}, "number_of_breaks": {"type": "standard", "mean": 1.7646219686162625, "std": 1.2332545259804193}, "Largest_Break_Diameter": {"type": "standard", "mean": 2.313814612766961, "std": 1.869285140907906}}, "feature_order": ["Symptom_Duration", "AL", "RD_Extent", "number_of_breaks", "Largest_Break_Diameter", "PVR_Grade_Pre", "Break_Loc_Inferior", "Choroidal_Detachment", "Lens_Status_Pre", "Macular_status"], "cat_mappings": {}, "selector_mask": [false, true, true, false, false, true, true, false, true, false], "feature_order_after_selection": ["AL", "RD_Extent", "PVR_Grade_Pre", "Break_Loc_Inferior", "Lens_Status_Pre"]};
+const FEATURES = [{"key": "PVR_Grade_Pre", "label": "Preoperative PVR grade ≥C", "type": "radio", "options": ["No (0)", "Yes (1)"]}, {"key": "Break_Loc_Inferior", "label": "Inferior break", "type": "radio", "options": ["No (0)", "Yes (1)"]}, {"key": "RD_Extent", "label": "RD extent (quadrants)", "type": "number", "unit": "quadrants", "placeholder": ""}, {"key": "Lens_Status_Pre", "label": "Preoperative lens status", "type": "radio", "options": ["Phakic (0)", "IOL/Aphakic (1)"]}, {"key": "AL", "label": "Axial length (mm)", "type": "number", "unit": "mm", "placeholder": ""}];
+const THRESHOLD = 0.12736458264448955;
+
+// 截距校准参数: p_calibrated = sigmoid(logit(p_raw) + DELTA_B)
+const DELTA_B = -1.3491;
+
+// 三级风险分层切点 (基于校准后概率, 在开发集上确定)
+// 方法: Clinically-anchored risk stratification
+//   Low  < RISK_LOW_CUT  → 远低于基线事件率, NPV 极高
+//   Mod  in [RISK_LOW_CUT, RISK_HIGH_CUT) → 接近基线事件率
+//   High ≥ RISK_HIGH_CUT → 明显高于基线事件率
+const RISK_LOW_CUT  = 0.05;
+const RISK_HIGH_CUT = 0.15;
+
+// =============================================
+// Build UI
+// =============================================
+const container = document.getElementById('feature-inputs');
+// 所有字段均为预测变量，直接统计
+document.getElementById('n-pred-features').textContent = FEATURES.length;
+
+FEATURES.forEach((f, index) => {
+  
+  const row = document.createElement('div');
+  row.className = 'row';
+  
+  const label = document.createElement('div');
+  label.className = 'label';
+  label.innerHTML = '<span class="name">' + f.label + '</span>' + (f.unit ? '<span class="unit">' + f.unit + '</span>' : '');
+  row.appendChild(label);
+  
+  if (f.type === 'radio') {
+    const grp = document.createElement('div');
+    grp.className = 'radio-group';
+    f.options.forEach(opt => {
+      const btn = document.createElement('button');
+      btn.className = 'radio-opt';
+      btn.textContent = opt;
+      btn.onclick = () => {
+        grp.querySelectorAll('.radio-opt').forEach(b => b.classList.remove('sel'));
+        btn.classList.add('sel');
+        btn.dataset.value = opt;
+        checkReady();
+      };
+      grp.appendChild(btn);
+    });
+    grp.dataset.key = f.key;
+    row.appendChild(grp);
+  } else {
+    const inp = document.createElement('input');
+    // 根据字段类型设置输入模式
+    if (f.type === 'text') {
+      inp.type = 'text';
+      inp.inputMode = 'text';
+    } else {
+      inp.type = 'text';
+      inp.inputMode = 'decimal';
+    }
+    inp.placeholder = f.placeholder || '';
+    inp.dataset.key = f.key;
+    inp.oninput = checkReady;
+    row.appendChild(inp);
+  }
+  
+  container.appendChild(row);
+});
+
+function getValues() {
+  const vals = {};
+  FEATURES.forEach(f => {
+    if (f.type === 'radio') {
+      const sel = document.querySelector('[data-key="' + f.key + '"] .sel');
+      vals[f.key] = sel ? sel.dataset.value || sel.textContent : '';
+    } else {
+      vals[f.key] = document.querySelector('input[data-key="' + f.key + '"]').value;
+    }
+  });
+  return vals;
+}
+
+function checkReady() {
+  const vals = getValues();
+  // 所有字段均为预测变量，全部检查
+  const ready = FEATURES.every(f => vals[f.key] !== '' && vals[f.key] !== undefined);
+  document.getElementById('btn-calc').disabled = !ready;
+  document.getElementById('result-panel').classList.remove('show');
+}
+
+function fillValues(vals) {
+  FEATURES.forEach(f => {
+    if (f.type === 'radio') {
+      const grp = document.querySelector('[data-key="' + f.key + '"]');
+      grp.querySelectorAll('.radio-opt').forEach(btn => {
+        btn.classList.remove('sel');
+        if (btn.textContent === vals[f.key]) {
+          btn.classList.add('sel');
+          btn.dataset.value = vals[f.key];
+        }
+      });
+    } else {
+      document.querySelector('input[data-key="' + f.key + '"]').value = vals[f.key];
+    }
+  });
+  checkReady();
+}
+
+function resetForm() {
+  FEATURES.forEach(f => {
+    if (f.type === 'radio') {
+      document.querySelector('[data-key="' + f.key + '"]').querySelectorAll('.radio-opt').forEach(b => b.classList.remove('sel'));
+    } else {
+      document.querySelector('input[data-key="' + f.key + '"]').value = '';
+    }
+  });
+  document.getElementById('btn-calc').disabled = true;
+  document.getElementById('result-panel').classList.remove('show');
+  // 重置时同时隐藏导出面板
+  document.getElementById('export-panel').classList.remove('show');
+}
+
+// =============================================
+// Preprocessing (mirror Python pipeline)
+// =============================================
+function preprocess(raw) {
+  // 1. Encode categoricals (只处理预测特征,排除患者信息)
+  const processed = {};
+  FEATURES.forEach(f => {
+    if (f.type === 'radio') {
+      // 二分类特征: 选项中包含"(1)"的为1,包含"(0)"的为0
+      const selectedValue = raw[f.key];
+      if (selectedValue.includes('(1)')) {
+        processed[f.key] = 1;
+      } else {
+        processed[f.key] = 0;
+      }
+    } else {
+      processed[f.key] = parseFloat(raw[f.key]);
+    }
+  });
+  
+  // 2. Log transform
+  const logFeatures = PREPROC.log_features || [];
+  logFeatures.forEach(fname => {
+    if (processed[fname] !== undefined) {
+      processed[fname] = Math.log1p(processed[fname]);
+    }
+  });
+  
+  // 3. Scaling
+  const scalers = PREPROC.scalers || {};
+  for (const [fname, params] of Object.entries(scalers)) {
+    if (processed[fname] === undefined) continue;
+    if (params.type === 'standard') {
+      processed[fname] = (processed[fname] - params.mean) / params.std;
+    } else if (params.type === 'minmax') {
+      processed[fname] = (processed[fname] - params.min) / (params.max - params.min);
+    }
+  }
+  
+  // 4. Build feature vector in correct order
+  let featureOrder = PREPROC.feature_order_after_selection || PREPROC.feature_order || FEATURES.map(f => f.key);
+  
+  // 清理特征名中的前缀 (如 "num__AGE" -> "AGE")
+  const cleanName = (n) => {
+    const parts = n.split('__');
+    return parts[parts.length - 1];
+  };
+  
+  return featureOrder.map(fname => {
+    const clean = cleanName(fname);
+    return processed[clean] !== undefined ? processed[clean] : 0;
+  });
+}
+
+// =============================================
+// Model inference in JS
+// =============================================
+function traverseTree(node, features) {
+  if (node.leaf !== undefined) return node.leaf;
+  const val = features[node.feature];
+  return val <= node.threshold
+    ? traverseTree(node.left, features)
+    : traverseTree(node.right, features);
+}
+
+function sigmoid(x) { return 1.0 / (1.0 + Math.exp(-x)); }
+
+function predict(features) {
+  const modelType = MODEL.type;
+  
+  if (modelType === 'logistic_regression') {
+    let logit = MODEL.intercept;
+    MODEL.coefficients.forEach((c, i) => { logit += c * features[i]; });
+    return sigmoid(logit);
+  }
+  
+  if (modelType === 'sklearn_gbm') {
+    // sklearn GBM: init + sum(lr * tree_pred)
+    // init is log-odds of prior
+    const prior = MODEL.init_value;
+    let logOdds = Math.log(prior / (1 - prior + 1e-15));
+    MODEL.trees.forEach(tree => {
+      logOdds += MODEL.learning_rate * traverseTree(tree, features);
+    });
+    return sigmoid(logOdds);
+  }
+  
+  if (modelType === 'lightgbm') {
+    // LightGBM: sigmoid(sum of leaf values)
+    let raw = 0;
+    MODEL.trees.forEach(tree => {
+      raw += traverseTree(tree, features);
+    });
+    return sigmoid(raw);
+  }
+  
+  if (modelType === 'xgboost') {
+    // XGBoost: sigmoid(base_score_logit + sum)
+    const baseScore = MODEL.base_score || 0.5;
+    let raw = Math.log(baseScore / (1 - baseScore + 1e-15));
+    MODEL.trees.forEach(tree => {
+      raw += traverseTree(tree, features);
+    });
+    return sigmoid(raw);
+  }
+  
+  if (modelType === 'sklearn_rf') {
+    // RF: average probability (leaf = count of class 1 / total)
+    let total = 0;
+    MODEL.trees.forEach(tree => {
+      total += traverseTree(tree, features);
+    });
+    return total / MODEL.n_estimators;
+  }
+  
+  console.error('Unknown model type:', modelType);
+  return 0.5;
+}
+
+// =============================================
+// Intercept-only Calibration
+// p_calibrated = sigmoid(logit(p_raw) + delta_b)
+// =============================================
+function calibrate(pRaw) {
+  if (DELTA_B === 0) return pRaw;
+  // Clamp to avoid logit(0) or logit(1)
+  const p = Math.max(1e-7, Math.min(1 - 1e-7, pRaw));
+  const logitP = Math.log(p / (1 - p));
+  return 1.0 / (1.0 + Math.exp(-(logitP + DELTA_B)));
+}
+
+const CLINICAL_REC = {
+  high: '<b>Considerations for Intensive Surveillance (For Clinical Reference Only)</b><br>'
+      + '<span class="rec-item">'
+      + '<b>Follow-up:</b> Biweekly visits for the first 3 months, transitioning to monthly until 12 months post-operatively, may be considered.</span>'
+      + '<span class="rec-item">'
+      + '<b>Silicone oil management:</b> Extended tamponade (&ge;6 months) may be warranted. '
+      + '360° prophylactic laser retinopexy prior to oil removal may help reduce re-detachment risk.</span>'
+      + '<span class="rec-item">'
+      + '<b>Surgical planning:</b> Adjunctive scleral buckling may be considered, '
+      + 'particularly in eyes with inferior breaks or advanced PVR, based on intraoperative findings and surgeon judgment.</span>'
+      + '<span class="rec-item">'
+      + '<b>Informed consent:</b> The elevated estimated risk of recurrent detachment and potential need for reoperation should be discussed with the patient.</span>',
+  mod: '<b>Considerations for Enhanced Monitoring (For Clinical Reference Only)</b><br>'
+     + '<span class="rec-item">'
+     + '<b>Follow-up:</b> Monthly visits for the first 6 months, then every 6–8 weeks until 12 months post-operatively, may be appropriate.</span>'
+     + '<span class="rec-item">'
+     + '<b>Silicone oil management:</b> Removal timing should be individualized based on retinal stability; '
+     + 'if signs of incomplete retinal attachment, residual traction, or early PVR are present, deferral of removal should be considered. '
+     + 'Prophylactic 360° laser retinopexy 1–3 months prior to removal may help reduce re-detachment risk.</span>'
+     + '<span class="rec-item">'
+     + '<b>Pre-removal assessment:</b> Indirect ophthalmoscopy with scleral depression, '
+     + 'OCT for macular status evaluation, and confirmation of peripheral laser scar integrity are suggested prior to oil removal.</span>',
+  low: '<b>Considerations for Standard Follow-Up (For Clinical Reference Only)</b><br>'
+     + '<span class="rec-item">'
+     + '<b>Follow-up:</b> Visits at 1, 3, 6, and 12 months post-operatively may be appropriate, with adjustment based on individual recovery.</span>'
+     + '<span class="rec-item">'
+     + '<b>Silicone oil management:</b> Removal may be considered according to the standard timeline (3–6 months), '
+     + 'provided that retinal attachment remains stable and peripheral laser scars appear well demarcated..</span>'
+     + '<span class="rec-item">'
+     + '<b>Routine evaluation:</b> OCT and dilated fundus examination at each scheduled visit are advisable.</span>'
+};
+
+const PATIENT_WARNING = '<b>Patient Advisory:</b> '
+    + 'All patients should be counseled to seek prompt ophthalmic evaluation upon onset of any of the following symptoms: '
+    + 'new photopsia, a sudden increase in floaters, a new or progressive curtain-like visual field defect, '
+    + 'or an acute decline in visual acuity.';
+
+// =============================================
+// Calculate
+// =============================================
+function calculate() {
+  const raw = getValues();
+  const features = preprocess(raw);
+  const probRaw = predict(features);
+  const prob = calibrate(probRaw);       // 校准后概率
+  
+  // 三级风险分层
+  let riskLevel, riskLabel, riskClass;
+  if (prob >= RISK_HIGH_CUT) {
+    riskLevel = 'high';
+    riskLabel = 'ESTIMATED HIGH RISK';
+    riskClass = 'risk-high';
+  } else if (prob >= RISK_LOW_CUT) {
+    riskLevel = 'mod';
+    riskLabel = 'ESTIMATED MODERATE RISK';
+    riskClass = 'risk-mod';
+  } else {
+    riskLevel = 'low';
+    riskLabel = 'ESTIMATED LOW RISK';
+    riskClass = 'risk-low';
+  }
+  
+  const panel = document.getElementById('result-panel');
+  panel.className = 'result show ' + riskClass;
+  
+  document.getElementById('result-class').textContent = riskLabel;
+  document.getElementById('result-prob').textContent = 
+    'recurrence probability (calibrated) = ' + (prob * 100).toFixed(1) + '%';
+  document.getElementById('prob-fill').style.width = (Math.min(prob, 1) * 100) + '%';
+  
+  // 分层说明行留空（风险分层定义已在页脚展示，此处不再重复）
+  document.getElementById('threshold-note').textContent = '';
+  
+  // 临床建议
+  document.getElementById('rec-content').innerHTML = CLINICAL_REC[riskLevel];
+  document.getElementById('patient-warning').innerHTML = PATIENT_WARNING;
+  
+  panel.scrollIntoView({ behavior: 'smooth' });
+  
+  // 结果出现后显示导出面板
+  document.getElementById('export-panel').classList.add('show');
+}
+
+// =============================================
+// Toast notification
+// =============================================
+function showToast(msg, duration = 2500) {
+  // 底部 toast 提示，持续 duration 毫秒后自动消失
+  const t = document.getElementById('export-toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), duration);
+}
+
+// =============================================
+// Export PDF (矢量，通过浏览器打印对话框)
+// =============================================
+function exportPDF() {
+  const btnPDF  = document.getElementById('btn-export-pdf');
+
+  // 临时禁用按钮，避免重复触发
+  btnPDF.disabled = true;
+
+  showToast('🖨️ Opening print dialog — select "Save as PDF" as destination…', 5000);
+
+  // 短暂延迟确保 toast 提示渲染完毕后再弹出打印对话框
+  setTimeout(() => {
+    window.print();
+    // 打印对话框关闭后恢复按钮（无法精确监听关闭事件，用延迟兜底）
+    setTimeout(() => {
+      btnPDF.disabled = false;
+    }, 1500);
+  }, 300);
+}
+</script>
+</body>
+</html>
